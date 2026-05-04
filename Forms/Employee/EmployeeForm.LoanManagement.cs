@@ -167,9 +167,332 @@ namespace LendWise_ERP
         // ───────────────────────────────────────────────────────────────────
         private void OpenNewLoanApplicationDialog()
         {
-            DataTable dtBorrowers = new DataTable();
-            dtBorrowers.Columns.Add("BorrowerID", typeof(int));
-            dtBorrowers.Columns.Add("Display");
+            // ══════════════════════════════════════════════════════════════════
+            //  STEP 1 — BORROWER INFO MODAL
+            // ══════════════════════════════════════════════════════════════════
+
+            int newBorrowerID = 0;
+            string newBorrowerName = "";
+
+            Form borrowerDlg = new Form();
+            borrowerDlg.Text = "Step 1 of 2  —  Borrower Information";
+            borrowerDlg.Size = new Size(420, 560);  // taller
+            borrowerDlg.StartPosition = FormStartPosition.CenterParent;
+            borrowerDlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            borrowerDlg.MaximizeBox = false;
+            borrowerDlg.MinimizeBox = false;
+            borrowerDlg.BackColor = Color.White;
+
+            int by = 20;
+
+            TextBox txtFirst = DlgAddField(borrowerDlg, "First Name *", ref by, 360, "");
+            TextBox txtLast = DlgAddField(borrowerDlg, "Last Name *", ref by, 360, "");
+            ComboBox cboBorrowerType = DlgAddCombo(borrowerDlg, "Borrower Type *", ref by, 360,
+                new[] { "Individual", "Business" }, "Individual");
+            TextBox txtContactNo = DlgAddField(borrowerDlg, "Contact No", ref by, 360, "");
+            TextBox txtAddress = DlgAddField(borrowerDlg, "Address", ref by, 360, "");
+
+            // ── Note ──────────────────────────────────────────────────────────
+            Label lblNote = new Label();
+            lblNote.Text = "* Required fields. Credit score and other details can be updated later.";
+            lblNote.Font = new Font("Segoe UI", 8, FontStyle.Italic);
+            lblNote.ForeColor = Color.FromArgb(140, 140, 140);
+            lblNote.Size = new Size(360, 32);
+            lblNote.Location = new Point(30, by);
+            borrowerDlg.Controls.Add(lblNote);
+            by += 42;
+
+            // ── Divider ───────────────────────────────────────────────────────
+            Panel divider = new Panel();
+            divider.Size = new Size(360, 1);
+            divider.Location = new Point(30, by);
+            divider.BackColor = Color.FromArgb(220, 220, 220);
+            borrowerDlg.Controls.Add(divider);
+            by += 14;
+
+            // ── "Or select existing" label ─────────────────────────────────────
+            Label lblOr = new Label();
+            lblOr.Text = "Already have a borrower on record?";
+            lblOr.Font = new Font("Segoe UI", 8, FontStyle.Italic);
+            lblOr.ForeColor = Color.FromArgb(140, 140, 140);
+            lblOr.AutoSize = true;
+            lblOr.Location = new Point(30, by);
+            borrowerDlg.Controls.Add(lblOr);
+            by += 24;
+
+            // ── Select Existing Borrower button ───────────────────────────────
+            Button btnSelectExisting = new Button();
+            btnSelectExisting.Text = "Select Existing Borrower →";
+            btnSelectExisting.Size = new Size(360, 34);
+            btnSelectExisting.Location = new Point(30, by);
+            btnSelectExisting.BackColor = Color.FromArgb(245, 245, 245);
+            btnSelectExisting.ForeColor = Color.FromArgb(60, 60, 60);
+            btnSelectExisting.Font = new Font("Segoe UI", 9, FontStyle.Regular);
+            btnSelectExisting.FlatStyle = FlatStyle.Flat;
+            btnSelectExisting.FlatAppearance.BorderColor = Color.FromArgb(200, 200, 200);
+            btnSelectExisting.FlatAppearance.BorderSize = 1;
+            btnSelectExisting.Cursor = Cursors.Hand;
+            borrowerDlg.Controls.Add(btnSelectExisting);
+            by += 46;
+
+            // ── Next + Cancel buttons ─────────────────────────────────────────
+            DlgAddSaveCancel(borrowerDlg, "Next: Loan Details →", by, (s, e) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtFirst.Text) ||
+                    string.IsNullOrWhiteSpace(txtLast.Text))
+                {
+                    MessageBox.Show("First Name and Last Name are required.",
+                        "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (cboBorrowerType.SelectedIndex < 0)
+                {
+                    MessageBox.Show("Please select a Borrower Type.",
+                        "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                try
+                {
+                    using (SqlConnection conn = new SqlConnection(Program.ConnectionString))
+                    {
+                        conn.Open();
+
+                        // ── Duplicate check ────────────────────────────────────
+                        using (SqlCommand chk = new SqlCommand(@"
+                    SELECT COUNT(*)
+                    FROM   Borrowers
+                    WHERE  MSMEID    = @MID
+                      AND  FirstName = @FN
+                      AND  LastName  = @LN", conn))
+                        {
+                            chk.Parameters.AddWithValue("@MID", userMSMEID);
+                            chk.Parameters.AddWithValue("@FN", txtFirst.Text.Trim());
+                            chk.Parameters.AddWithValue("@LN", txtLast.Text.Trim());
+
+                            if (Convert.ToInt32(chk.ExecuteScalar()) > 0)
+                            {
+                                var confirm = MessageBox.Show(
+                                    $"A borrower named \"{txtFirst.Text.Trim()} {txtLast.Text.Trim()}\" " +
+                                    $"already exists.\n\nCreate a new record anyway?",
+                                    "Possible Duplicate",
+                                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+
+                                if (confirm != DialogResult.Yes) return;
+                            }
+                        }
+
+                        // ── Insert borrower ────────────────────────────────────
+                        using (SqlCommand cmd = new SqlCommand(@"
+                    INSERT INTO Borrowers
+                        (MSMEID, FirstName, LastName, BorrowerType,
+                         ContactNo, Address, Status, CreatedAt)
+                    VALUES
+                        (@MID, @FN, @LN, @BType,
+                         @ContactNo, @Address, 'Active', GETDATE());
+                    SELECT SCOPE_IDENTITY();", conn))
+                        {
+                            cmd.Parameters.AddWithValue("@MID", userMSMEID);
+                            cmd.Parameters.AddWithValue("@FN", txtFirst.Text.Trim());
+                            cmd.Parameters.AddWithValue("@LN", txtLast.Text.Trim());
+                            cmd.Parameters.AddWithValue("@BType", cboBorrowerType.SelectedItem.ToString());
+                            cmd.Parameters.AddWithValue("@ContactNo", string.IsNullOrWhiteSpace(txtContactNo.Text)
+                                ? (object)DBNull.Value : txtContactNo.Text.Trim());
+                            cmd.Parameters.AddWithValue("@Address", string.IsNullOrWhiteSpace(txtAddress.Text)
+                                ? (object)DBNull.Value : txtAddress.Text.Trim());
+
+                            newBorrowerID = Convert.ToInt32(cmd.ExecuteScalar());
+                            newBorrowerName = txtFirst.Text.Trim() + " " + txtLast.Text.Trim();
+                        }
+                    }
+                }
+                catch (Exception ex) { ShowDbError(ex); return; }
+
+                borrowerDlg.DialogResult = DialogResult.OK;
+                borrowerDlg.Close();
+            });
+
+            // ── Select Existing Borrower — opens picker ────────────────────────
+            btnSelectExisting.Click += (s, e) =>
+            {
+                // Load existing borrowers for this MSME
+                DataTable dtExisting = new DataTable();
+                dtExisting.Columns.Add("BorrowerID", typeof(int));
+                dtExisting.Columns.Add("FullName");
+                dtExisting.Columns.Add("BorrowerType");
+                dtExisting.Columns.Add("ContactNo");
+
+                try
+                {
+                    using (SqlConnection conn = new SqlConnection(Program.ConnectionString))
+                    {
+                        conn.Open();
+                        using (SqlCommand cmd = new SqlCommand(@"
+                    SELECT BorrowerID,
+                           FirstName + ' ' + LastName AS FullName,
+                           BorrowerType,
+                           ISNULL(ContactNo, '—')     AS ContactNo
+                    FROM   Borrowers
+                    WHERE  MSMEID = @MID AND Status = 'Active'
+                    ORDER  BY FirstName", conn))
+                        {
+                            cmd.Parameters.AddWithValue("@MID", userMSMEID);
+                            using (SqlDataReader r = cmd.ExecuteReader())
+                                while (r.Read())
+                                    dtExisting.Rows.Add(
+                                        r["BorrowerID"],
+                                        r["FullName"].ToString(),
+                                        r["BorrowerType"].ToString(),
+                                        r["ContactNo"].ToString());
+                        }
+                    }
+                }
+                catch (Exception ex) { ShowDbError(ex); return; }
+
+                if (dtExisting.Rows.Count == 0)
+                {
+                    MessageBox.Show("No existing borrowers found for your MSME.\nPlease fill in the form above to add a new one.",
+                        "No Borrowers", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                // ── Picker dialog ──────────────────────────────────────────────
+                Form picker = new Form();
+                picker.Text = "Select Existing Borrower";
+                picker.Size = new Size(480, 400);
+                picker.StartPosition = FormStartPosition.CenterParent;
+                picker.FormBorderStyle = FormBorderStyle.FixedDialog;
+                picker.MaximizeBox = false;
+                picker.BackColor = Color.White;
+
+                // Search box
+                TextBox txtPickerSearch = new TextBox();
+                txtPickerSearch.Size = new Size(420, 28);
+                txtPickerSearch.Location = new Point(20, 15);
+                txtPickerSearch.Font = new Font("Segoe UI", 9);
+                txtPickerSearch.Text = "Search borrower...";
+                txtPickerSearch.ForeColor = Color.FromArgb(120, 120, 120);
+                picker.Controls.Add(txtPickerSearch);
+
+                // Borrower list grid
+                DataGridView dgvPicker = new DataGridView();
+                dgvPicker.Location = new Point(20, 52);
+                dgvPicker.Size = new Size(420, 250);
+                dgvPicker.BackgroundColor = Color.White;
+                dgvPicker.BorderStyle = BorderStyle.None;
+                dgvPicker.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+                dgvPicker.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+                dgvPicker.EnableHeadersVisualStyles = false;
+                dgvPicker.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(248, 249, 250);
+                dgvPicker.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(80, 80, 80);
+                dgvPicker.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+                dgvPicker.ColumnHeadersHeight = 34;
+                dgvPicker.RowTemplate.Height = 32;
+                dgvPicker.DefaultCellStyle.Font = new Font("Segoe UI", 9);
+                dgvPicker.GridColor = Color.FromArgb(230, 230, 230);
+                dgvPicker.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+                dgvPicker.MultiSelect = false;
+                dgvPicker.ReadOnly = true;
+                dgvPicker.AllowUserToAddRows = false;
+                dgvPicker.RowHeadersVisible = false;
+                dgvPicker.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+                dgvPicker.DefaultCellStyle.SelectionBackColor = Color.FromArgb(219, 234, 254);
+                dgvPicker.DefaultCellStyle.SelectionForeColor = Color.FromArgb(37, 99, 235);
+                picker.Controls.Add(dgvPicker);
+
+                dgvPicker.Columns.Add("BorrowerID", "ID");
+                dgvPicker.Columns.Add("FullName", "Name");
+                dgvPicker.Columns.Add("BorrowerType", "Type");
+                dgvPicker.Columns.Add("ContactNo", "Contact No");
+                dgvPicker.Columns["BorrowerID"].Visible = false;
+
+                // Populate grid
+                Action<string> populatePicker = (keyword) =>
+                {
+                    dgvPicker.Rows.Clear();
+                    foreach (DataRow row in dtExisting.Rows)
+                    {
+                        string full = row["FullName"].ToString();
+                        string type = row["BorrowerType"].ToString();
+                        if (string.IsNullOrEmpty(keyword) ||
+                            full.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            type.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            dgvPicker.Rows.Add(
+                                row["BorrowerID"],
+                                full,
+                                type,
+                                row["ContactNo"]);
+                        }
+                    }
+                };
+
+                populatePicker("");
+
+                // Wire search
+                WirePlaceholderSearch(txtPickerSearch, "Search borrower...",
+                    () => populatePicker(txtPickerSearch.ForeColor == Color.FromArgb(120, 120, 120)
+                        ? "" : txtPickerSearch.Text));
+
+                // Select button
+                Button btnConfirmPick = new Button();
+                btnConfirmPick.Text = "Select Borrower";
+                btnConfirmPick.Size = new Size(160, 34);
+                btnConfirmPick.Location = new Point(20, 314);
+                btnConfirmPick.BackColor = Color.FromArgb(37, 99, 235);
+                btnConfirmPick.ForeColor = Color.White;
+                btnConfirmPick.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+                btnConfirmPick.FlatStyle = FlatStyle.Flat;
+                btnConfirmPick.FlatAppearance.BorderSize = 0;
+                btnConfirmPick.Cursor = Cursors.Hand;
+                picker.Controls.Add(btnConfirmPick);
+
+                Button btnClosePicker = new Button();
+                btnClosePicker.Text = "Cancel";
+                btnClosePicker.Size = new Size(100, 34);
+                btnClosePicker.Location = new Point(190, 314);
+                btnClosePicker.BackColor = Color.FromArgb(230, 230, 230);
+                btnClosePicker.ForeColor = Color.FromArgb(60, 60, 60);
+                btnClosePicker.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+                btnClosePicker.FlatStyle = FlatStyle.Flat;
+                btnClosePicker.FlatAppearance.BorderSize = 0;
+                btnClosePicker.Cursor = Cursors.Hand;
+                btnClosePicker.Click += (ps, pe) => picker.Close();
+                picker.Controls.Add(btnClosePicker);
+
+                // Confirm selection — also triggers on double-click
+                Action confirmSelection = () =>
+                {
+                    if (dgvPicker.CurrentRow == null)
+                    {
+                        ShowSelectWarning("a borrower from the list");
+                        return;
+                    }
+
+                    newBorrowerID = Convert.ToInt32(dgvPicker.CurrentRow.Cells["BorrowerID"].Value);
+                    newBorrowerName = dgvPicker.CurrentRow.Cells["FullName"].Value.ToString();
+
+                    picker.DialogResult = DialogResult.OK;
+                    picker.Close();
+                };
+
+                btnConfirmPick.Click += (ps, pe) => confirmSelection();
+                dgvPicker.CellDoubleClick += (ps, pe) => { if (pe.RowIndex >= 0) confirmSelection(); };
+
+                // If borrower was picked, skip Step 1 entirely and go to Step 2
+                if (picker.ShowDialog() == DialogResult.OK)
+                {
+                    borrowerDlg.DialogResult = DialogResult.OK;
+                    borrowerDlg.Close();
+                }
+            };
+
+            if (borrowerDlg.ShowDialog() != DialogResult.OK) return;
+
+            // ══════════════════════════════════════════════════════════════════
+            //  STEP 2 — LOAN APPLICATION MODAL
+            // ══════════════════════════════════════════════════════════════════
 
             DataTable dtProducts = new DataTable();
             dtProducts.Columns.Add("LoanProductID", typeof(int));
@@ -185,52 +508,28 @@ namespace LendWise_ERP
                 using (SqlConnection conn = new SqlConnection(Program.ConnectionString))
                 {
                     conn.Open();
-
                     using (SqlCommand cmd = new SqlCommand(@"
-                        SELECT BorrowerID,
-                               FirstName + ' ' + LastName AS Display
-                        FROM   Borrowers
-                        WHERE  MSMEID = @MID AND Status = 'Active'
-                        ORDER  BY FirstName", conn))
-                    {
-                        cmd.Parameters.AddWithValue("@MID", userMSMEID);
-                        using (SqlDataReader r = cmd.ExecuteReader())
-                            while (r.Read())
-                                dtBorrowers.Rows.Add(r["BorrowerID"], r["Display"].ToString());
-                    }
-
-                    using (SqlCommand cmd = new SqlCommand(@"
-                        SELECT LoanProductID,
-                               ProductName + ' (' + CAST(InterestRate AS VARCHAR) + '%)' AS Display,
-                               MinAmount, MaxAmount,
-                               MinTermMonths, MaxTermMonths,
-                               InterestRate
-                        FROM   LoanProduct
-                        WHERE  Tier = @Tier AND Status = 'Active'
-                        ORDER  BY ProductName", conn))
+                SELECT LoanProductID,
+                       ProductName + ' (' + CAST(InterestRate AS VARCHAR) + '%)' AS Display,
+                       MinAmount, MaxAmount,
+                       MinTermMonths, MaxTermMonths,
+                       InterestRate
+                FROM   LoanProduct
+                WHERE  Tier = @Tier AND Status = 'Active'
+                ORDER  BY ProductName", conn))
                     {
                         cmd.Parameters.AddWithValue("@Tier", userTier);
                         using (SqlDataReader r = cmd.ExecuteReader())
                             while (r.Read())
                                 dtProducts.Rows.Add(
-                                    r["LoanProductID"],
-                                    r["Display"].ToString(),
-                                    r["MinAmount"],
-                                    r["MaxAmount"],
-                                    r["MinTermMonths"],
-                                    r["MaxTermMonths"],
+                                    r["LoanProductID"], r["Display"].ToString(),
+                                    r["MinAmount"], r["MaxAmount"],
+                                    r["MinTermMonths"], r["MaxTermMonths"],
                                     r["InterestRate"]);
                     }
                 }
             }
             catch (Exception ex) { ShowDbError(ex); return; }
-
-            if (dtBorrowers.Rows.Count == 0)
-            {
-                MessageBox.Show("No active borrowers found. Please add a borrower first.",
-                    "No Borrowers", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
 
             if (dtProducts.Rows.Count == 0)
             {
@@ -239,9 +538,8 @@ namespace LendWise_ERP
                 return;
             }
 
-            // ── Dialog ────────────────────────────────────────────────────
             Form dlg = new Form();
-            dlg.Text = "New Loan Application";
+            dlg.Text = "Step 2 of 2  —  Loan Application";
             dlg.Size = new Size(460, 560);
             dlg.StartPosition = FormStartPosition.CenterParent;
             dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -251,23 +549,50 @@ namespace LendWise_ERP
 
             int ly = 20; const int lw = 400;
 
-            ComboBox cmbBorrower = CreateCombo(dlg, "Borrower", dtBorrowers, "Display", "BorrowerID", ref ly);
+            // ── Borrower badge ─────────────────────────────────────────────────
+            dlg.Controls.Add(new Label
+            {
+                Text = "Borrower",
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                ForeColor = Color.FromArgb(60, 60, 60),
+                Location = new Point(30, ly),
+                AutoSize = true
+            });
+            ly += 22;
+
+            Panel borrowerBadge = new Panel();
+            borrowerBadge.Size = new Size(lw, 32);
+            borrowerBadge.Location = new Point(30, ly);
+            borrowerBadge.BackColor = Color.FromArgb(219, 234, 254);
+            borrowerBadge.Region = System.Drawing.Region.FromHrgn(
+                CreateRoundRectRgn(0, 0, lw, 32, 6, 6));
+            borrowerBadge.Controls.Add(new Label
+            {
+                Text = "✓  " + newBorrowerName,
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                ForeColor = Color.FromArgb(37, 99, 235),
+                AutoSize = true,
+                Location = new Point(10, 7)
+            });
+            dlg.Controls.Add(borrowerBadge);
+            ly += 44;
+
+            // ── Loan Product ───────────────────────────────────────────────────
             ComboBox cmbProduct = CreateCombo(dlg, "Loan Product", dtProducts, "Display", "LoanProductID", ref ly);
 
-            // Product hint label (shows limits when product is selected)
-            Label lblHint = new Label();
-            lblHint.Location = new Point(30, ly);
-            lblHint.Size = new Size(lw, 36);
-            lblHint.Font = new Font("Segoe UI", 8, FontStyle.Italic);
-            lblHint.ForeColor = Color.FromArgb(80, 80, 80);
-            dlg.Controls.Add(lblHint);
+            Label lblProductHint = new Label();
+            lblProductHint.Location = new Point(30, ly);
+            lblProductHint.Size = new Size(lw, 36);
+            lblProductHint.Font = new Font("Segoe UI", 8, FontStyle.Italic);
+            lblProductHint.ForeColor = Color.FromArgb(80, 80, 80);
+            dlg.Controls.Add(lblProductHint);
             ly += 42;
 
             TextBox txtAmount = AddTextBox(dlg, "Loan Amount (₱)", ref ly);
             TextBox txtTerm = AddTextBox(dlg, "Term (months)", ref ly);
             TextBox txtPurpose = AddTextBox(dlg, "Purpose", ref ly);
+            TextBox txtNotes = AddTextBox(dlg, "Notes (optional)", ref ly);
 
-            // Monthly due preview label
             Label lblPreview = new Label();
             lblPreview.Location = new Point(30, ly);
             lblPreview.Size = new Size(lw, 18);
@@ -276,52 +601,38 @@ namespace LendWise_ERP
             dlg.Controls.Add(lblPreview);
             ly += 28;
 
-            // ── Update hint when product changes ──────────────────────────
             Action updateHint = () =>
             {
                 if (cmbProduct.SelectedItem == null) return;
-                var row = ((DataRowView)cmbProduct.SelectedItem).Row;
-                decimal minAmt = (decimal)row["MinAmount"];
-                decimal maxAmt = (decimal)row["MaxAmount"];
-                int minTerm = (int)row["MinTermMonths"];
-                int maxTerm = (int)row["MaxTermMonths"];
-                decimal rate = (decimal)row["InterestRate"];
-
-                lblHint.Text =
-                    $"Amount: ₱{minAmt:N0} – ₱{maxAmt:N0}   |   " +
-                    $"Term: {minTerm} – {maxTerm} months   |   " +
-                    $"Rate: {rate}%/mo";
+                var r = ((DataRowView)cmbProduct.SelectedItem).Row;
+                lblProductHint.Text =
+                    $"Amount: ₱{(decimal)r["MinAmount"]:N0} – ₱{(decimal)r["MaxAmount"]:N0}   |   " +
+                    $"Term: {(int)r["MinTermMonths"]} – {(int)r["MaxTermMonths"]} months   |   " +
+                    $"Rate: {(decimal)r["InterestRate"]}%/mo";
             };
 
-            // ── Update monthly due preview when amount or term changes ─────
             Action updatePreview = () =>
             {
                 if (cmbProduct.SelectedItem == null) return;
-                var row = ((DataRowView)cmbProduct.SelectedItem).Row;
-                decimal rate = (decimal)row["InterestRate"];
-
+                var r = ((DataRowView)cmbProduct.SelectedItem).Row;
+                decimal rate = (decimal)r["InterestRate"];
                 if (decimal.TryParse(txtAmount.Text.Replace(",", ""), out decimal amt) &&
                     int.TryParse(txtTerm.Text, out int trm) && amt > 0 && trm > 0)
                 {
                     decimal principal = Math.Round(amt / trm, 2);
                     decimal interest = Math.Round(amt * (rate / 100m), 2);
-                    lblPreview.Text = $"Est. Monthly Due: ₱{(principal + interest):N2}  " +
-                                        $"(Principal ₱{principal:N2} + Interest ₱{interest:N2})";
+                    lblPreview.Text =
+                        $"Est. Monthly Due: ₱{(principal + interest):N2}  " +
+                        $"(Principal ₱{principal:N2} + Interest ₱{interest:N2})";
                 }
-                else
-                {
-                    lblPreview.Text = "";
-                }
+                else lblPreview.Text = "";
             };
 
             cmbProduct.SelectedIndexChanged += (s, e) => { updateHint(); updatePreview(); };
             txtAmount.TextChanged += (s, e) => updatePreview();
             txtTerm.TextChanged += (s, e) => updatePreview();
-
-            // Trigger once on load
             updateHint();
 
-            // ── Buttons ───────────────────────────────────────────────────
             Button btnSave = new Button();
             btnSave.Text = "Submit Application";
             btnSave.Size = new Size(170, 36);
@@ -345,22 +656,12 @@ namespace LendWise_ERP
             dlg.Controls.Add(btnSave);
             dlg.Controls.Add(btnCancel);
 
-            // ── Save / Validate ───────────────────────────────────────────
             btnSave.Click += (s, e) =>
             {
-                // ── Guard: selections ─────────────────────────────────────
-                if (cmbBorrower.SelectedItem == null)
-                {
-                    MessageBox.Show("Please select a borrower.",
-                        "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
                 if (cmbProduct.SelectedItem == null)
                 {
                     MessageBox.Show("Please select a loan product.",
-                        "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
+                        "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning); return;
                 }
 
                 var productRow = ((DataRowView)cmbProduct.SelectedItem).Row;
@@ -369,56 +670,37 @@ namespace LendWise_ERP
                 int minTerm = (int)productRow["MinTermMonths"];
                 int maxTerm = (int)productRow["MaxTermMonths"];
 
-                // ── Guard: amount is a valid number ───────────────────────
                 if (!decimal.TryParse(txtAmount.Text.Replace(",", ""), out decimal amount) || amount <= 0)
                 {
                     MessageBox.Show("Please enter a valid loan amount.",
                         "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtAmount.Focus();
-                    return;
+                    txtAmount.Focus(); return;
                 }
-
-                // ── Guard: amount within product limits ───────────────────
                 if (amount < minAmt || amount > maxAmt)
                 {
-                    MessageBox.Show(
-                        $"Loan amount must be between ₱{minAmt:N2} and ₱{maxAmt:N2} " +
-                        $"for the selected product.",
+                    MessageBox.Show($"Loan amount must be between ₱{minAmt:N2} and ₱{maxAmt:N2}.",
                         "Amount Out of Range", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtAmount.Focus();
-                    return;
+                    txtAmount.Focus(); return;
                 }
-
-                // ── Guard: term is a valid number ─────────────────────────
                 if (!int.TryParse(txtTerm.Text, out int term) || term <= 0)
                 {
                     MessageBox.Show("Please enter a valid term in whole months.",
                         "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtTerm.Focus();
-                    return;
+                    txtTerm.Focus(); return;
                 }
-
-                // ── Guard: term within product limits ─────────────────────
                 if (term < minTerm || term > maxTerm)
                 {
-                    MessageBox.Show(
-                        $"Term must be between {minTerm} and {maxTerm} months " +
-                        $"for the selected product.",
+                    MessageBox.Show($"Term must be between {minTerm} and {maxTerm} months.",
                         "Term Out of Range", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtTerm.Focus();
-                    return;
+                    txtTerm.Focus(); return;
                 }
-
-                // ── Guard: purpose not empty ──────────────────────────────
                 if (string.IsNullOrWhiteSpace(txtPurpose.Text))
                 {
                     MessageBox.Show("Please enter the purpose of the loan.",
                         "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtPurpose.Focus();
-                    return;
+                    txtPurpose.Focus(); return;
                 }
 
-                int borrowerID = (int)((DataRowView)cmbBorrower.SelectedItem)["BorrowerID"];
                 int productID = (int)((DataRowView)cmbProduct.SelectedItem)["LoanProductID"];
 
                 try
@@ -426,32 +708,25 @@ namespace LendWise_ERP
                     using (SqlConnection conn = new SqlConnection(Program.ConnectionString))
                     {
                         conn.Open();
-
-                        SqlCommand cmd = new SqlCommand(@"
-                            INSERT INTO Loans
-                            (
-                                MSMEID, BorrowerID, LoanProductID,
-                                LoanAmount, TermMonths, Purpose,
-                                DateFiled, FiledByUserID,
-                                Status, CreatedAt
-                            )
-                            VALUES
-                            (
-                                @MID, @BID, @PID,
-                                @Amt, @Term, @Purpose,
-                                GETDATE(), @UID,
-                                'Pending', GETDATE()
-                            )", conn);
-
-                        cmd.Parameters.AddWithValue("@MID", userMSMEID);
-                        cmd.Parameters.AddWithValue("@BID", borrowerID);
-                        cmd.Parameters.AddWithValue("@PID", productID);
-                        cmd.Parameters.AddWithValue("@Amt", amount);
-                        cmd.Parameters.AddWithValue("@Term", term);
-                        cmd.Parameters.AddWithValue("@Purpose", txtPurpose.Text.Trim());
-                        cmd.Parameters.AddWithValue("@UID", userID);
-
-                        cmd.ExecuteNonQuery();
+                        using (SqlCommand cmd = new SqlCommand(@"
+                    INSERT INTO Loans
+                        (MSMEID, BorrowerID, LoanProductID, LoanAmount, TermMonths,
+                         Purpose, Notes, DateFiled, FiledByUserID, Status, CreatedAt)
+                    VALUES
+                        (@MID, @BID, @PID, @Amt, @Term,
+                         @Purpose, @Notes, GETDATE(), @UID, 'Pending', GETDATE())", conn))
+                        {
+                            cmd.Parameters.AddWithValue("@MID", userMSMEID);
+                            cmd.Parameters.AddWithValue("@BID", newBorrowerID);
+                            cmd.Parameters.AddWithValue("@PID", productID);
+                            cmd.Parameters.AddWithValue("@Amt", amount);
+                            cmd.Parameters.AddWithValue("@Term", term);
+                            cmd.Parameters.AddWithValue("@Purpose", txtPurpose.Text.Trim());
+                            cmd.Parameters.AddWithValue("@Notes", string.IsNullOrWhiteSpace(txtNotes.Text)
+                                ? (object)DBNull.Value : txtNotes.Text.Trim());
+                            cmd.Parameters.AddWithValue("@UID", userID);
+                            cmd.ExecuteNonQuery();
+                        }
                     }
 
                     MessageBox.Show(
