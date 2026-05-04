@@ -88,7 +88,6 @@ namespace LendWise_ERP
             btnLogin.Cursor = Cursors.Hand;
             btnLogin.Click += BtnLogin_Click;
 
-            // Allow pressing Enter in the password field to trigger login
             txtPassword.KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Enter) BtnLogin_Click(s, e);
@@ -113,8 +112,6 @@ namespace LendWise_ERP
             this.Controls.Add(card);
         }
 
-        // ── SHA-256 helper — must match the one in SuperAdminForm ────────────────────
-
         private string HashSHA256(string input)
         {
             using (SHA256 sha = SHA256.Create())
@@ -125,8 +122,6 @@ namespace LendWise_ERP
                 return sb.ToString();
             }
         }
-
-        // ── Login handler ─────────────────────────────────────────────────────────────
 
         private void BtnLogin_Click(object sender, EventArgs e)
         {
@@ -148,21 +143,22 @@ namespace LendWise_ERP
                 {
                     conn.Open();
 
-                    // 🔹 STEP 1: Get user by username ONLY
+                    // ── STEP 1: Get user by username ──────────────────────────────
                     string query = @"
-                SELECT
-                    u.UserID,
-                    u.FirstName,
-                    u.LastName,
-                    u.Role,
-                    u.Status,
-                    u.Password,
-                    m.Tier,
-                    m.CompanyName
-                FROM Users u
-                LEFT JOIN UserMSME um ON u.UserID = um.UserID
-                LEFT JOIN MSME m      ON um.MSMEID = m.MSMEID
-                WHERE u.Username = @Username";
+                        SELECT
+                            u.UserID,
+                            u.FirstName,
+                            u.LastName,
+                            u.Role,
+                            u.Status,
+                            u.Password,
+                            m.MSMEID,
+                            m.Tier,
+                            m.CompanyName
+                        FROM Users u
+                        LEFT JOIN UserMSME um ON u.UserID = um.UserID
+                        LEFT JOIN MSME m      ON um.MSMEID = m.MSMEID
+                        WHERE u.Username = @Username";
 
                     using (SqlCommand cmd = new SqlCommand(query, conn))
                     {
@@ -183,17 +179,12 @@ namespace LendWise_ERP
                             bool isMatch = false;
                             bool needsUpgrade = false;
 
-                            // 🔹 STEP 2: Check HASH match
+                            // ── STEP 2: Check hash match ──────────────────────────
                             if (storedPassword == hashedPassword)
-                            {
                                 isMatch = true;
-                            }
-                            // 🔹 STEP 3: Check PLAINTEXT match
+                            // ── STEP 3: Check plaintext match (legacy) ────────────
                             else if (storedPassword == password)
-                            {
-                                isMatch = true;
-                                needsUpgrade = true;
-                            }
+                            { isMatch = true; needsUpgrade = true; }
 
                             if (!isMatch)
                             {
@@ -202,17 +193,22 @@ namespace LendWise_ERP
                                 return;
                             }
 
-                            // 🔹 STEP 4: Upgrade plaintext → hashed
+                            // ── STEP 4: Read all fields BEFORE closing reader ──────
+                            int userID = Convert.ToInt32(reader["UserID"]);
+                            string role = reader["Role"].ToString();
+                            string firstName = reader["FirstName"].ToString();
+                            string lastName = reader["LastName"].ToString();
+                            string tier = reader["Tier"] == DBNull.Value ? "None" : reader["Tier"].ToString();
+                            string companyName = reader["CompanyName"] == DBNull.Value ? "LendWise" : reader["CompanyName"].ToString();
+                            int msmeID = reader["MSMEID"] == DBNull.Value ? 0 : Convert.ToInt32(reader["MSMEID"]);
+
+                            reader.Close();
+
+                            // ── STEP 5: Upgrade plaintext → hashed if needed ───────
                             if (needsUpgrade)
                             {
-                                reader.Close(); // MUST close before executing another query
-
-                                string updateQuery = @"
-                            UPDATE Users
-                            SET Password = @NewHash
-                            WHERE Username = @Username";
-
-                                using (SqlCommand updateCmd = new SqlCommand(updateQuery, conn))
+                                using (SqlCommand updateCmd = new SqlCommand(
+                                    "UPDATE Users SET Password = @NewHash WHERE Username = @Username", conn))
                                 {
                                     updateCmd.Parameters.AddWithValue("@NewHash", hashedPassword);
                                     updateCmd.Parameters.AddWithValue("@Username", username);
@@ -220,34 +216,35 @@ namespace LendWise_ERP
                                 }
                             }
 
-                            // 🔹 STEP 5: Check status
+                            // ── STEP 6: Update LastLogin ───────────────────────────
+                            using (SqlCommand updateLogin = new SqlCommand(
+                                "UPDATE Users SET LastLogin = GETDATE() WHERE UserID = @UID", conn))
+                            {
+                                updateLogin.Parameters.AddWithValue("@UID", userID);
+                                updateLogin.ExecuteNonQuery();
+                            }
+
+                            // ── STEP 7: Check status ───────────────────────────────
                             if (status != "Active")
                             {
                                 MessageBox.Show(
                                     "Your account is inactive. Please contact your administrator.",
-                                    "Login Failed",
-                                    MessageBoxButtons.OK,
-                                    MessageBoxIcon.Warning);
+                                    "Login Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                                 return;
                             }
 
-                            // 🔹 STEP 6: Continue login
-                            string role = reader["Role"].ToString();
-                            string firstName = reader["FirstName"].ToString();
-                            string lastName = reader["LastName"].ToString();
-                            string tier = reader["Tier"] == DBNull.Value ? "None" : reader["Tier"].ToString();
-                            string companyName = reader["CompanyName"] == DBNull.Value ? "LendWise" : reader["CompanyName"].ToString();
-
+                            // ── STEP 8: Route to correct form ──────────────────────
+                            Program.LoggedInUserID = userID;  // ← add this
                             this.Hide();
 
                             if (role == "SuperAdmin")
                                 new SuperAdminForm(firstName, lastName).Show();
                             else if (role == "Admin")
-                                new AdminForm(firstName, lastName, tier, companyName).Show();
+                                new AdminForm(firstName, lastName, tier, companyName, msmeID).Show();
                             else if (role == "Manager")
-                                new ManagerForm(firstName, lastName, tier, companyName).Show();
+                                new ManagerForm(firstName, lastName, tier, companyName, msmeID).Show(); // -- Add userID later when working loan management in manager side --
                             else if (role == "Employee")
-                                new EmployeeForm(firstName, lastName, tier, companyName).Show();
+                                new EmployeeForm(firstName, lastName, tier, companyName, msmeID, userID).Show();
                             else
                             {
                                 this.Show();

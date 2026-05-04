@@ -11,6 +11,8 @@ namespace LendWise_ERP
         /// <summary>
         ///  The main entry point for the application.
         /// </summary>
+        /// 
+        public static int LoggedInUserID { get; set; }
         [STAThread]
         static void Main()
         {
