@@ -93,13 +93,6 @@ namespace LendWise_ERP
                 if (e.KeyCode == Keys.Enter) BtnLogin_Click(s, e);
             };
 
-            LinkLabel lnkForgot = new LinkLabel();
-            lnkForgot.Text = "Forgot password?";
-            lnkForgot.Font = new Font("Segoe UI", 9);
-            lnkForgot.Location = new Point(40, 348);
-            lnkForgot.AutoSize = true;
-            lnkForgot.LinkColor = Color.FromArgb(37, 99, 235);
-
             card.Controls.Add(lblLogo);
             card.Controls.Add(lblTagline);
             card.Controls.Add(lblEmail);
@@ -107,7 +100,6 @@ namespace LendWise_ERP
             card.Controls.Add(lblPassword);
             card.Controls.Add(txtPassword);
             card.Controls.Add(btnLogin);
-            card.Controls.Add(lnkForgot);
 
             this.Controls.Add(card);
         }
@@ -143,7 +135,6 @@ namespace LendWise_ERP
                 {
                     conn.Open();
 
-                    // ── STEP 1: Get user by username ──────────────────────────────
                     string query = @"
                         SELECT
                             u.UserID,
@@ -179,10 +170,8 @@ namespace LendWise_ERP
                             bool isMatch = false;
                             bool needsUpgrade = false;
 
-                            // ── STEP 2: Check hash match ──────────────────────────
                             if (storedPassword == hashedPassword)
                                 isMatch = true;
-                            // ── STEP 3: Check plaintext match (legacy) ────────────
                             else if (storedPassword == password)
                             { isMatch = true; needsUpgrade = true; }
 
@@ -193,7 +182,6 @@ namespace LendWise_ERP
                                 return;
                             }
 
-                            // ── STEP 4: Read all fields BEFORE closing reader ──────
                             int userID = Convert.ToInt32(reader["UserID"]);
                             string role = reader["Role"].ToString();
                             string firstName = reader["FirstName"].ToString();
@@ -204,7 +192,6 @@ namespace LendWise_ERP
 
                             reader.Close();
 
-                            // ── STEP 5: Upgrade plaintext → hashed if needed ───────
                             if (needsUpgrade)
                             {
                                 using (SqlCommand updateCmd = new SqlCommand(
@@ -216,7 +203,6 @@ namespace LendWise_ERP
                                 }
                             }
 
-                            // ── STEP 6: Update LastLogin ───────────────────────────
                             using (SqlCommand updateLogin = new SqlCommand(
                                 "UPDATE Users SET LastLogin = GETDATE() WHERE UserID = @UID", conn))
                             {
@@ -224,7 +210,6 @@ namespace LendWise_ERP
                                 updateLogin.ExecuteNonQuery();
                             }
 
-                            // ── STEP 7: Check status ───────────────────────────────
                             if (status != "Active")
                             {
                                 MessageBox.Show(
@@ -233,8 +218,7 @@ namespace LendWise_ERP
                                 return;
                             }
 
-                            // ── STEP 8: Route to correct form ──────────────────────
-                            Program.LoggedInUserID = userID;  // ← add this
+                            Program.LoggedInUserID = userID;
                             this.Hide();
 
                             if (role == "SuperAdmin")
@@ -242,7 +226,7 @@ namespace LendWise_ERP
                             else if (role == "Admin")
                                 new AdminForm(firstName, lastName, tier, companyName, msmeID).Show();
                             else if (role == "Manager")
-                                new ManagerForm(firstName, lastName, tier, companyName, msmeID).Show(); // -- Add userID later when working loan management in manager side --
+                                new ManagerForm(firstName, lastName, tier, companyName, msmeID).Show();
                             else if (role == "Employee")
                                 new EmployeeForm(firstName, lastName, tier, companyName, msmeID, userID).Show();
                             else
