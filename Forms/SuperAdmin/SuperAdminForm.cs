@@ -1,17 +1,19 @@
 ﻿using System;
+using System.Data.Common;
 using System.Drawing;
 using System.Windows.Forms;
+using Microsoft.Data.SqlClient;
 
 namespace LendWise_ERP
 {
     public partial class SuperAdminForm : Form
     {
-        // ── Core fields ────────────────────────────────────────────────────────────
+        private string userLastName;
+       // ── Core fields ────────────────────────────────────────────────────────────
         private Panel sidebar;
         private Panel contentPanel;
         private Button activeButton;
         private string userFirstName;
-        private string userLastName;
 
         // ── Per-module references ──────────────────────────────────────────────────
         private DataGridView dgvUsers;
@@ -42,11 +44,14 @@ namespace LendWise_ERP
             this.BackColor = Color.FromArgb(245, 245, 245);
             BuildSidebar();
             BuildContentPanel();
+
+            ActivateSidebarButton("Dashboard");
+            LoadContent("Dashboard");
         }
 
-        // ───────────────────────────────────────────────────────────────────────────
+        // ═══════════════════════════════════════════════════════════════════════════
         // SIDEBAR
-        // ───────────────────────────────────────────────────────────────────────────
+        // ═══════════════════════════════════════════════════════════════════════════
 
         private void BuildSidebar()
         {
@@ -90,11 +95,17 @@ namespace LendWise_ERP
             navPanel.Location = new Point(0, 0);
 
             int navY = 10;
+
+            navY = AddCategoryHeader(navPanel, "OVERVIEW", navY);
+            navY = AddNavButton(navPanel, "Dashboard", navY, "Dashboard");
+
             navY = AddCategoryHeader(navPanel, "SYSTEM MANAGEMENT", navY);
             navY = AddNavButton(navPanel, "MSME Management", navY, "MSMEManagement");
             navY = AddNavButton(navPanel, "User Management", navY, "UserManagement");
+
             navY = AddCategoryHeader(navPanel, "LOAN OPERATIONS", navY);
             navY = AddNavButton(navPanel, "Loan Product Config", navY, "LoanProductConfig");
+
             navY = AddCategoryHeader(navPanel, "ACCOUNT", navY);
             navY = AddNavButton(navPanel, "Logout", navY, "Logout");
 
@@ -158,9 +169,9 @@ namespace LendWise_ERP
             return y + 36;
         }
 
-        // ───────────────────────────────────────────────────────────────────────────
-        // CONTENT PANEL & NAV
-        // ───────────────────────────────────────────────────────────────────────────
+        // ═══════════════════════════════════════════════════════════════════════════
+        // CONTENT PANEL & HEADER
+        // ═══════════════════════════════════════════════════════════════════════════
 
         private void BuildContentPanel()
         {
@@ -194,15 +205,14 @@ namespace LendWise_ERP
             this.Controls.Add(contentPanel);
         }
 
-        private void NavButton_Click(object sender, EventArgs e)
-        {
-            Button btn = (Button)sender;
+        // ═══════════════════════════════════════════════════════════════════════════
+        // SIDEBAR ACTIVATION HELPERS
+        // ═══════════════════════════════════════════════════════════════════════════
 
-            if (btn.Tag.ToString() == "Logout")
-            {
-                BtnLogout_Click(sender, e);
-                return;
-            }
+        private void ActivateSidebarButton(string tag)
+        {
+            Button match = FindNavButton(sidebar, tag);
+            if (match == null) return;
 
             if (activeButton != null)
             {
@@ -210,10 +220,32 @@ namespace LendWise_ERP
                 activeButton.ForeColor = Color.FromArgb(210, 210, 210);
             }
 
-            btn.BackColor = Color.FromArgb(37, 99, 235);
-            btn.ForeColor = Color.White;
-            activeButton = btn;
+            match.BackColor = Color.FromArgb(37, 99, 235);
+            match.ForeColor = Color.White;
+            activeButton = match;
+        }
 
+        private Button FindNavButton(Control parent, string tag)
+        {
+            foreach (Control ctrl in parent.Controls)
+            {
+                if (ctrl is Button btn && btn.Tag?.ToString() == tag)
+                    return btn;
+                Button found = FindNavButton(ctrl, tag);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private void NavButton_Click(object sender, EventArgs e)
+        {
+            Button btn = (Button)sender;
+            if (btn.Tag.ToString() == "Logout")
+            {
+                BtnLogout_Click(sender, e);
+                return;
+            }
+            ActivateSidebarButton(btn.Tag.ToString());
             LoadContent(btn.Tag.ToString());
         }
 
@@ -225,6 +257,7 @@ namespace LendWise_ERP
 
             switch (module)
             {
+                case "Dashboard": LoadDashboard(); break;
                 case "MSMEManagement": LoadMSMEManagement(); break;
                 case "UserManagement": LoadUserManagement(); break;
                 case "LoanProductConfig": LoadLoanProductConfig(); break;
@@ -238,6 +271,291 @@ namespace LendWise_ERP
                     contentPanel.Controls.Add(lbl);
                     break;
             }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════════
+        // DASHBOARD MODULE
+        // ═══════════════════════════════════════════════════════════════════════════
+
+        private void LoadDashboard()
+        {
+            AddPageTitle(
+                "System Dashboard",
+                "Platform overview  —  " + DateTime.Now.ToString("dddd, MMMM d, yyyy  hh:mm tt"));
+
+            // ── KPI Cards: platform-level counts ─────────────────────────────────
+            string[] kpiTitles = {
+                "Total MSMEs",
+                "Active Users",
+                "Loan Products",
+                "New MSMEs This Month"
+            };
+            Color[] kpiColors = {
+                Color.FromArgb(37,  99,  235),
+                Color.FromArgb(16,  185, 129),
+                Color.FromArgb(245, 158,  11),
+                Color.FromArgb(139,  92, 246)
+            };
+
+            Label[] kpiValues = BuildSummaryCards(kpiTitles, kpiColors, y: 78);
+
+            try
+            {
+                using (var conn = new SqlConnection(Program.ConnectionString))
+                {
+                    conn.Open();
+
+                    // Total MSMEs
+                    using (var cmd = new SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.MSME", conn))
+                        kpiValues[0].Text = ((int)cmd.ExecuteScalar()).ToString("N0");
+
+                    // Active Users (all roles)
+                    using (var cmd = new SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.Users WHERE Status = 'Active'", conn))
+                        kpiValues[1].Text = ((int)cmd.ExecuteScalar()).ToString("N0");
+
+                    // Active Loan Products
+                    using (var cmd = new SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.LoanProduct WHERE Status = 'Active'", conn))
+                        kpiValues[2].Text = ((int)cmd.ExecuteScalar()).ToString("N0");
+
+                    // New MSMEs this month
+                    using (var cmd = new SqlCommand(
+                        @"SELECT COUNT(*) FROM dbo.MSME
+                          WHERE MONTH(CreatedAt) = MONTH(GETDATE())
+                            AND YEAR(CreatedAt)  = YEAR(GETDATE())", conn))
+                        kpiValues[3].Text = ((int)cmd.ExecuteScalar()).ToString("N0");
+                }
+            }
+            catch (Exception ex)
+            {
+                foreach (var lbl in kpiValues) lbl.Text = "—";
+                ShowDbError(ex);
+            }
+
+            int sectionY = 200;
+
+            // ── Left: Recently Registered MSMEs ───────────────────────────────────
+            contentPanel.Controls.Add(new Label
+            {
+                Text = "Recently Registered MSMEs",
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                ForeColor = Color.FromArgb(45, 45, 45),
+                AutoSize = true,
+                Location = new Point(30, sectionY)
+            });
+
+            DataGridView dgvMsmes = BuildDataGrid(
+                new Point(30, sectionY + 28),
+                new Size(670, 200));
+
+            dgvMsmes.Columns.Add("Company", "Company Name");
+            dgvMsmes.Columns.Add("Tier", "Tier");
+            dgvMsmes.Columns.Add("Status", "Status");
+            dgvMsmes.Columns.Add("Email", "Contact Email");
+            dgvMsmes.Columns.Add("Registered", "Registered On");
+
+            try
+            {
+                using (var conn = new SqlConnection(Program.ConnectionString))
+                {
+                    conn.Open();
+                    using (var cmd = new SqlCommand(
+                        @"SELECT TOP 10
+                            CompanyName,
+                            Tier,
+                            Status,
+                            ContactEmail,
+                            CreatedAt
+                          FROM dbo.MSME
+                          ORDER BY CreatedAt DESC", conn))
+                    using (var rdr = cmd.ExecuteReader())
+                    {
+                        while (rdr.Read())
+                        {
+                            dgvMsmes.Rows.Add(
+                                rdr["CompanyName"].ToString(),
+                                rdr["Tier"].ToString(),
+                                rdr["Status"].ToString(),
+                                rdr["ContactEmail"] == DBNull.Value ? "—" : rdr["ContactEmail"].ToString(),
+                                Convert.ToDateTime(rdr["CreatedAt"]).ToString("MMM d, yyyy"));
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+
+            // Color-code Tier column
+            dgvMsmes.CellFormatting += (s, ev) =>
+            {
+                if (ev.ColumnIndex != dgvMsmes.Columns["Tier"].Index || ev.Value == null) return;
+                ev.CellStyle.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+                switch (ev.Value.ToString())
+                {
+                    case "Micro": ev.CellStyle.ForeColor = Color.FromArgb(100, 116, 139); break;
+                    case "Small": ev.CellStyle.ForeColor = Color.FromArgb(37, 99, 235); break;
+                    case "Medium": ev.CellStyle.ForeColor = Color.FromArgb(124, 58, 237); break;
+                }
+            };
+
+            contentPanel.Controls.Add(dgvMsmes);
+
+            // ── Right: Quick Actions ──────────────────────────────────────────────
+            contentPanel.Controls.Add(new Label
+            {
+                Text = "Quick Actions",
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                ForeColor = Color.FromArgb(45, 45, 45),
+                AutoSize = true,
+                Location = new Point(726, sectionY)
+            });
+
+            var quickActions = new (string Label, string TargetTag)[]
+            {
+                ("🏢  Manage MSMEs",          "MSMEManagement"),
+                ("👥  Manage Users",           "UserManagement"),
+                ("📋  Configure Loan Products","LoanProductConfig"),
+            };
+
+            for (int i = 0; i < quickActions.Length; i++)
+            {
+                string targetTag = quickActions[i].TargetTag;
+                Button btnQ = new Button();
+                btnQ.Text = quickActions[i].Label;
+                btnQ.Size = new Size(370, 40);
+                btnQ.Location = new Point(726, sectionY + 28 + i * 48);
+                btnQ.BackColor = Color.White;
+                btnQ.ForeColor = Color.FromArgb(37, 99, 235);
+                btnQ.Font = new Font("Segoe UI", 9, FontStyle.Regular);
+                btnQ.FlatStyle = FlatStyle.Flat;
+                btnQ.FlatAppearance.BorderColor = Color.FromArgb(37, 99, 235);
+                btnQ.FlatAppearance.BorderSize = 1;
+                btnQ.FlatAppearance.MouseOverBackColor = Color.FromArgb(239, 246, 255);
+                btnQ.TextAlign = ContentAlignment.MiddleLeft;
+                btnQ.Padding = new Padding(12, 0, 0, 0);
+                btnQ.Cursor = Cursors.Hand;
+                btnQ.Click += (s, e) => { ActivateSidebarButton(targetTag); LoadContent(targetTag); };
+                contentPanel.Controls.Add(btnQ);
+            }
+
+            // ── Platform Summary stat cards ───────────────────────────────────────
+            int statY = sectionY + 248;
+
+            contentPanel.Controls.Add(new Label
+            {
+                Text = "Platform Summary",
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                ForeColor = Color.FromArgb(45, 45, 45),
+                AutoSize = true,
+                Location = new Point(30, statY)
+            });
+
+            string microCount = "—";
+            string smallCount = "—";
+            string mediumCount = "—";
+            string inactiveUsers = "—";
+
+            try
+            {
+                using (var conn = new SqlConnection(Program.ConnectionString))
+                {
+                    conn.Open();
+
+                    using (var cmd = new SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.MSME WHERE Tier = 'Micro'", conn))
+                        microCount = ((int)cmd.ExecuteScalar()).ToString();
+
+                    using (var cmd = new SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.MSME WHERE Tier = 'Small'", conn))
+                        smallCount = ((int)cmd.ExecuteScalar()).ToString();
+
+                    using (var cmd = new SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.MSME WHERE Tier = 'Medium'", conn))
+                        mediumCount = ((int)cmd.ExecuteScalar()).ToString();
+
+                    using (var cmd = new SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.Users WHERE Status = 'Inactive'", conn))
+                        inactiveUsers = ((int)cmd.ExecuteScalar()).ToString();
+                }
+            }
+            catch (Exception ex) { ShowDbError(ex); }
+
+            var summaryStats = new (string Label, string Value)[]
+            {
+                ("Micro Tier MSMEs",   microCount),
+                ("Small Tier MSMEs",   smallCount),
+                ("Medium Tier MSMEs",  mediumCount),
+                ("Inactive Users",     inactiveUsers),
+            };
+
+            int scW = 248, scH = 72, scGap = 18;
+            for (int i = 0; i < summaryStats.Length; i++)
+            {
+                contentPanel.Controls.Add(
+                    MakeDashStatCard(
+                        new Point(30 + i * (scW + scGap), statY + 28),
+                        new Size(scW, scH),
+                        summaryStats[i].Label,
+                        summaryStats[i].Value));
+            }
+
+            // ── Info Banner ───────────────────────────────────────────────────────
+            int bannerY = statY + 116;
+
+            Panel banner = new Panel();
+            banner.Size = new Size(1086, 48);
+            banner.Location = new Point(30, bannerY);
+            banner.BackColor = Color.FromArgb(239, 246, 255);
+
+            Panel accentBar = new Panel();
+            accentBar.Size = new Size(4, 48);
+            accentBar.Location = new Point(0, 0);
+            accentBar.BackColor = Color.FromArgb(37, 99, 235);
+            banner.Controls.Add(accentBar);
+
+            Label lblInfo = new Label();
+            lblInfo.Text = $"Logged in as  ·  {userFirstName} {userLastName}  ·  Super Admin  ·  {DateTime.Now:MMM dd, yyyy  hh:mm tt}";
+            lblInfo.Font = new Font("Segoe UI", 9, FontStyle.Regular);
+            lblInfo.ForeColor = Color.FromArgb(37, 99, 235);
+            lblInfo.AutoSize = false;
+            lblInfo.Size = new Size(1060, 48);
+            lblInfo.Location = new Point(16, 0);
+            lblInfo.TextAlign = ContentAlignment.MiddleLeft;
+            banner.Controls.Add(lblInfo);
+
+            contentPanel.Controls.Add(banner);
+        }
+
+        private Panel MakeDashStatCard(Point loc, Size size, string label, string value)
+        {
+            Panel card = new Panel();
+            card.Location = loc;
+            card.Size = size;
+            card.BackColor = Color.White;
+            card.Paint += (s, e) =>
+                e.Graphics.DrawRectangle(
+                    new Pen(Color.FromArgb(225, 225, 225), 1),
+                    0, 0, card.Width - 1, card.Height - 1);
+
+            card.Controls.Add(new Label
+            {
+                Text = value,
+                Font = new Font("Segoe UI", 14, FontStyle.Bold),
+                ForeColor = Color.FromArgb(37, 99, 235),
+                AutoSize = true,
+                Location = new Point(14, 8)
+            });
+            card.Controls.Add(new Label
+            {
+                Text = label,
+                Font = new Font("Segoe UI", 8, FontStyle.Regular),
+                ForeColor = Color.FromArgb(130, 130, 130),
+                AutoSize = true,
+                Location = new Point(14, 38)
+            });
+
+            return card;
         }
     }
 }

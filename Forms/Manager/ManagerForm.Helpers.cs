@@ -42,7 +42,45 @@ namespace LendWise_ERP
             contentPanel.Controls.Add(pCard);
         }
 
-        // ─── DATA GRID ───────────────────────────────────────────────────────────────
+        // ─── EXPORT GRID (CSV) ────────────────────────────────────────────────────────
+
+        private void ExportGrid(DataGridView dgv, string prefix)
+        {
+            using (SaveFileDialog sfd = new SaveFileDialog())
+            {
+                sfd.Filter = "CSV files (*.csv)|*.csv";
+                sfd.FileName = $"{prefix}_{DateTime.Now:yyyyMMdd}.csv";
+
+                if (sfd.ShowDialog() != DialogResult.OK)
+                    return;
+
+                try
+                {
+                    using (var sw = new System.IO.StreamWriter(sfd.FileName))
+                    {
+                        var headers = new System.Collections.Generic.List<string>();
+                        foreach (DataGridViewColumn col in dgv.Columns)
+                            if (col.Visible) headers.Add(col.HeaderText);
+                        sw.WriteLine(string.Join(",", headers));
+
+                        foreach (DataGridViewRow row in dgv.Rows)
+                        {
+                            var values = new System.Collections.Generic.List<string>();
+                            foreach (DataGridViewCell cell in row.Cells)
+                                if (dgv.Columns[cell.ColumnIndex].Visible)
+                                    values.Add(cell.Value?.ToString());
+                            sw.WriteLine(string.Join(",", values));
+                        }
+                    }
+
+                    MessageBox.Show("Export successful!",
+                        "Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex) { ShowDbError(ex); }
+            }
+        }
+
+        // ─── DATA GRID ────────────────────────────────────────────────────────────────
 
         private DataGridView BuildDataGrid(Point location, Size size)
         {
@@ -76,7 +114,7 @@ namespace LendWise_ERP
             return dgv;
         }
 
-        // ─── TOOLBAR BUTTON ──────────────────────────────────────────────────────────
+        // ─── TOOLBAR BUTTON ───────────────────────────────────────────────────────────
 
         private Button MakeToolbarButton(string text, int x, Color color)
         {
@@ -92,6 +130,8 @@ namespace LendWise_ERP
             btn.Cursor = Cursors.Hand;
             return btn;
         }
+
+        // ─── PAGE TITLE ───────────────────────────────────────────────────────────────
 
         private void AddPageTitle(string title, string subtitle)
         {
@@ -113,10 +153,11 @@ namespace LendWise_ERP
             contentPanel.Controls.Add(lblSub);
         }
 
+        // ─── SUMMARY CARDS (DYNAMIC) ──────────────────────────────────────────────────
+
         private Label[] BuildSummaryCards(string[] titles, Color[] colors, int y)
         {
             Label[] valueLabels = new Label[titles.Length];
-
             int x = 30;
 
             for (int i = 0; i < titles.Length; i++)
@@ -148,16 +189,16 @@ namespace LendWise_ERP
                 pCard.Controls.Add(accent);
                 pCard.Controls.Add(lblValue);
                 pCard.Controls.Add(lblTitle);
-
                 contentPanel.Controls.Add(pCard);
 
                 valueLabels[i] = lblValue;
-
                 x += 275;
             }
 
             return valueLabels;
         }
+
+        // ─── SEARCH / FILTER ──────────────────────────────────────────────────────────
 
         private void WirePlaceholderSearch(TextBox txt, string placeholder, Action onSearch)
         {
@@ -191,11 +232,9 @@ namespace LendWise_ERP
         private void FilterGrid(DataGridView dgv, string keyword)
         {
             keyword = keyword.ToLower();
-
             foreach (DataGridViewRow row in dgv.Rows)
             {
                 bool visible = false;
-
                 foreach (DataGridViewCell cell in row.Cells)
                 {
                     if (cell.Value != null &&
@@ -205,10 +244,11 @@ namespace LendWise_ERP
                         break;
                     }
                 }
-
                 row.Visible = visible;
             }
         }
+
+        // ─── ERROR HELPER ─────────────────────────────────────────────────────────────
 
         private void ShowDbError(Exception ex)
         {
@@ -219,7 +259,102 @@ namespace LendWise_ERP
                 MessageBoxIcon.Error);
         }
 
-        // ─── WIN32 ───────────────────────────────────────────────────────────────────
+        // ─── DIALOG FIELD BUILDERS ────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Adds a label + single-line TextBox to a dialog form.
+        /// Advances <paramref name="y"/> by the combined height so the next
+        /// field stacks automatically below this one.
+        /// </summary>
+        private TextBox DlgAddField(Form dlg, string label, ref int y, int width, string value = "")
+        {
+            Label lbl = new Label();
+            lbl.Text = label;
+            lbl.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+            lbl.ForeColor = Color.FromArgb(60, 60, 60);
+            lbl.AutoSize = true;
+            lbl.Location = new Point(20, y);
+            dlg.Controls.Add(lbl);
+            y += 20;
+
+            TextBox txt = new TextBox();
+            txt.Size = new Size(width, 28);
+            txt.Location = new Point(20, y);
+            txt.Font = new Font("Segoe UI", 9);
+            txt.Text = value;
+            dlg.Controls.Add(txt);
+            y += 38;
+
+            return txt;
+        }
+
+        /// <summary>
+        /// Adds a label + ComboBox (DropDownList) to a dialog form.
+        /// Advances <paramref name="y"/> automatically.
+        /// </summary>
+        private ComboBox DlgAddCombo(Form dlg, string label, ref int y, int width,
+                                     string[] items, string selected = "")
+        {
+            Label lbl = new Label();
+            lbl.Text = label;
+            lbl.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+            lbl.ForeColor = Color.FromArgb(60, 60, 60);
+            lbl.AutoSize = true;
+            lbl.Location = new Point(20, y);
+            dlg.Controls.Add(lbl);
+            y += 20;
+
+            ComboBox cmb = new ComboBox();
+            cmb.Size = new Size(width, 28);
+            cmb.Location = new Point(20, y);
+            cmb.Font = new Font("Segoe UI", 9);
+            cmb.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmb.Items.AddRange(items);
+
+            int idx = cmb.FindStringExact(selected);
+            cmb.SelectedIndex = idx >= 0 ? idx : 0;
+
+            dlg.Controls.Add(cmb);
+            y += 38;
+
+            return cmb;
+        }
+
+        /// <summary>
+        /// Adds a Save and Cancel button pair at the bottom of a dialog form.
+        /// <paramref name="saveHandler"/> is invoked when Save is clicked.
+        /// </summary>
+        private void DlgAddSaveCancel(Form dlg, string saveLabel, int y,
+                                      EventHandler saveHandler)
+        {
+            Button btnSave = new Button();
+            btnSave.Text = saveLabel.StartsWith("Edit") ? "Save Changes" : "Save";
+            btnSave.Size = new Size(120, 34);
+            btnSave.Location = new Point(20, y + 10);
+            btnSave.BackColor = Color.FromArgb(37, 99, 235);
+            btnSave.ForeColor = Color.White;
+            btnSave.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+            btnSave.FlatStyle = FlatStyle.Flat;
+            btnSave.FlatAppearance.BorderSize = 0;
+            btnSave.Cursor = Cursors.Hand;
+            btnSave.Click += saveHandler;
+            dlg.Controls.Add(btnSave);
+
+            Button btnCancel = new Button();
+            btnCancel.Text = "Cancel";
+            btnCancel.Size = new Size(100, 34);
+            btnCancel.Location = new Point(150, y + 10);
+            btnCancel.BackColor = Color.FromArgb(229, 231, 235);
+            btnCancel.ForeColor = Color.FromArgb(60, 60, 60);
+            btnCancel.Font = new Font("Segoe UI", 9);
+            btnCancel.FlatStyle = FlatStyle.Flat;
+            btnCancel.FlatAppearance.BorderSize = 0;
+            btnCancel.Cursor = Cursors.Hand;
+            btnCancel.Click += (s, e) => dlg.Close();
+            dlg.Controls.Add(btnCancel);
+        }
+
+        // ─── WIN32 ────────────────────────────────────────────────────────────────────
 
         [System.Runtime.InteropServices.DllImport("Gdi32.dll")]
         private static extern IntPtr CreateRoundRectRgn(

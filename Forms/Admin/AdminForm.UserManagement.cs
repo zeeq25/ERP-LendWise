@@ -182,6 +182,10 @@ namespace LendWise_ERP
             var cmbStatus = DlgAddCombo(dlg, "Status", ref ly, lw,
                 new[] { "Active", "Inactive" }, prefStatus);
 
+            // ── Position field (used for Employees table) ──────────────────────────
+            var txtPosition = DlgAddField(dlg, "Position / Job Title", ref ly, lw, prefRole);
+            dlg.Size = new Size(dlg.Width, dlg.Height + 60);   // grow dialog to fit new field
+
             DlgAddSaveCancel(dlg, editUserID.HasValue ? "Save Changes" : "Create User", ly, (s, e) =>
             {
                 string fn = txtFirst.Text.Trim();
@@ -189,6 +193,9 @@ namespace LendWise_ERP
                 string un = txtUsername.Text.Trim();
                 string role = cmbRole.SelectedItem.ToString();
                 string stat = cmbStatus.SelectedItem.ToString();
+                string position = string.IsNullOrWhiteSpace(txtPosition.Text.Trim())
+                                    ? role   // fall back to role name if blank
+                                    : txtPosition.Text.Trim();
 
                 if (string.IsNullOrEmpty(fn) || string.IsNullOrEmpty(ln) || string.IsNullOrEmpty(un))
                 {
@@ -225,7 +232,7 @@ namespace LendWise_ERP
                                 }
                             }
 
-                            // ── INSERT user ──────────────────────────────────────
+                            // ── INSERT Users ─────────────────────────────────────
                             int newID;
                             using (SqlCommand cmd = new SqlCommand(@"
                                 INSERT INTO Users
@@ -246,12 +253,29 @@ namespace LendWise_ERP
                                 newID = (int)cmd.ExecuteScalar();
                             }
 
-                            // ── Assign to Admin's MSME automatically ─────────────
+                            // ── INSERT UserMSME ──────────────────────────────────
                             using (SqlCommand cmd = new SqlCommand(
                                 "INSERT INTO UserMSME (UserID, MSMEID) VALUES (@UID, @MID)", conn))
                             {
                                 cmd.Parameters.AddWithValue("@UID", newID);
                                 cmd.Parameters.AddWithValue("@MID", userMSMEID);
+                                cmd.ExecuteNonQuery();
+                            }
+
+                            // ── INSERT Employees (auto-sync) ─────────────────────
+                            // Always create an Employees profile so the user appears
+                            // in Payroll immediately. BasicPay/Allowance default to 0
+                            // and can be updated via Process Payroll.
+                            using (SqlCommand cmd = new SqlCommand(@"
+                                INSERT INTO Employees
+                                    (UserID, MSMEID, Position, BasicPay, Allowance, Status)
+                                VALUES
+                                    (@UID, @MID, @POS, 0.00, 0.00, @STAT)", conn))
+                            {
+                                cmd.Parameters.AddWithValue("@UID", newID);
+                                cmd.Parameters.AddWithValue("@MID", userMSMEID);
+                                cmd.Parameters.AddWithValue("@POS", position);
+                                cmd.Parameters.AddWithValue("@STAT", stat);
                                 cmd.ExecuteNonQuery();
                             }
 
@@ -274,7 +298,7 @@ namespace LendWise_ERP
                                 }
                             }
 
-                            // ── UPDATE user ──────────────────────────────────────
+                            // ── UPDATE Users ─────────────────────────────────────
                             using (SqlCommand cmd = new SqlCommand(@"
                                 UPDATE Users SET
                                     FirstName = @F, LastName = @L,
@@ -288,6 +312,27 @@ namespace LendWise_ERP
                                 cmd.Parameters.AddWithValue("@R", role);
                                 cmd.Parameters.AddWithValue("@S", stat);
                                 cmd.Parameters.AddWithValue("@ID", editUserID.Value);
+                                cmd.ExecuteNonQuery();
+                            }
+
+                            // ── UPSERT Employees (auto-sync) ─────────────────────
+                            // Update position/status if record exists; insert if somehow missing.
+                            using (SqlCommand cmd = new SqlCommand(@"
+                                IF EXISTS (SELECT 1 FROM Employees WHERE UserID = @UID)
+                                    UPDATE Employees SET
+                                        Position = @POS,
+                                        Status   = @STAT
+                                    WHERE UserID = @UID
+                                ELSE
+                                    INSERT INTO Employees
+                                        (UserID, MSMEID, Position, BasicPay, Allowance, Status)
+                                    VALUES
+                                        (@UID, @MID, @POS, 0.00, 0.00, @STAT)", conn))
+                            {
+                                cmd.Parameters.AddWithValue("@UID", editUserID.Value);
+                                cmd.Parameters.AddWithValue("@MID", userMSMEID);
+                                cmd.Parameters.AddWithValue("@POS", position);
+                                cmd.Parameters.AddWithValue("@STAT", stat);
                                 cmd.ExecuteNonQuery();
                             }
 
@@ -321,10 +366,25 @@ namespace LendWise_ERP
                 using (SqlConnection conn = new SqlConnection(Program.ConnectionString))
                 {
                     conn.Open();
+
+                    // Delete PayrollRecords first (FK chain: Records → Employees)
+                    using (SqlCommand cmd = new SqlCommand(@"
+                        DELETE pr FROM PayrollRecords pr
+                        JOIN Employees e ON e.EmployeeID = pr.EmployeeID
+                        WHERE e.UserID = @ID", conn))
+                    { cmd.Parameters.AddWithValue("@ID", id); cmd.ExecuteNonQuery(); }
+
+                    // Delete Employees row
+                    using (SqlCommand cmd = new SqlCommand(
+                        "DELETE FROM Employees WHERE UserID = @ID", conn))
+                    { cmd.Parameters.AddWithValue("@ID", id); cmd.ExecuteNonQuery(); }
+
+                    // Delete UserMSME link
                     using (SqlCommand cmd = new SqlCommand(
                         "DELETE FROM UserMSME WHERE UserID = @ID", conn))
                     { cmd.Parameters.AddWithValue("@ID", id); cmd.ExecuteNonQuery(); }
 
+                    // Delete User
                     using (SqlCommand cmd = new SqlCommand(
                         "DELETE FROM Users WHERE UserID = @ID", conn))
                     { cmd.Parameters.AddWithValue("@ID", id); cmd.ExecuteNonQuery(); }
@@ -412,8 +472,18 @@ namespace LendWise_ERP
                 using (SqlConnection conn = new SqlConnection(Program.ConnectionString))
                 {
                     conn.Open();
+
+                    // Sync status to both Users and Employees
                     using (SqlCommand cmd = new SqlCommand(
                         "UPDATE Users SET Status = @S WHERE UserID = @ID", conn))
+                    {
+                        cmd.Parameters.AddWithValue("@S", next);
+                        cmd.Parameters.AddWithValue("@ID", id);
+                        cmd.ExecuteNonQuery();
+                    }
+
+                    using (SqlCommand cmd = new SqlCommand(
+                        "UPDATE Employees SET Status = @S WHERE UserID = @ID", conn))
                     {
                         cmd.Parameters.AddWithValue("@S", next);
                         cmd.Parameters.AddWithValue("@ID", id);

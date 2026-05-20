@@ -226,7 +226,7 @@ namespace LendWise_ERP
                             else if (role == "Admin")
                                 new AdminForm(firstName, lastName, tier, companyName, msmeID).Show();
                             else if (role == "Manager")
-                                new ManagerForm(firstName, lastName, tier, companyName, msmeID).Show();
+                                new ManagerForm(firstName, lastName, tier, companyName, msmeID, userID).Show();
                             else if (role == "Employee")
                                 new EmployeeForm(firstName, lastName, tier, companyName, msmeID, userID).Show();
                             else
